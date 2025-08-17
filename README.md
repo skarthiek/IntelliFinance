@@ -65,7 +65,26 @@ A comprehensive AI-powered financial assistant that provides financial analysis,
 - Node.js 16+
 - Ollama (for IBM Granite model)
 
-### Backend Setup
+### Quick Setup (Recommended)
+
+1. **Run the automated setup script**
+   ```bash
+   ./setup.sh
+   ```
+
+2. **Update API keys**
+   Edit `backend/.env` with your actual API keys:
+   ```env
+   OPENAI_API_KEY=your_openai_api_key
+   GOOGLE_API_KEY=your_gemini_api_key
+   GROQ_API_KEY=your_groq_api_key
+   SERPER_API_KEY=your_serper_api_key
+   OLLAMA_BASE_URL=http://localhost:11434
+   ```
+
+### Manual Setup
+
+#### Backend Setup
 
 1. **Navigate to backend directory**
    ```bash
@@ -75,8 +94,8 @@ A comprehensive AI-powered financial assistant that provides financial analysis,
 2. **Create virtual environment**
    ```bash
    python -m venv venv
-   venv\Scripts\activate  # Windows
-   # source venv/bin/activate  # Linux/Mac
+   source venv/bin/activate  # Linux/Mac
+   # venv\Scripts\activate  # Windows
    ```
 
 3. **Install dependencies**
@@ -110,7 +129,7 @@ A comprehensive AI-powered financial assistant that provides financial analysis,
    python main.py
    ```
 
-### Frontend Setup
+#### Frontend Setup
 
 1. **Navigate to frontend directory**
    ```bash
@@ -127,9 +146,39 @@ A comprehensive AI-powered financial assistant that provides financial analysis,
    npm start
    ```
 
+## 🚀 Running the Application
+
+### Quick Start (After Setup)
+
+1. **Start the backend server**
+   ```bash
+   ./start_backend.sh
+   ```
+
+2. **Start the frontend server** (in a new terminal)
+   ```bash
+   ./start_frontend.sh
+   ```
+
+### Manual Start
+
+1. **Backend**
+   ```bash
+   cd backend
+   source venv/bin/activate
+   python main.py
+   ```
+
+2. **Frontend** (in a new terminal)
+   ```bash
+   cd frontend
+   npm start
+   ```
+
 The application will be available at:
 - Frontend: http://localhost:3000
 - Backend API: http://localhost:8000
+- API Documentation: http://localhost:8000/docs
 
 ## 🔑 API Keys Required
 

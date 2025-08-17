@@ -6,6 +6,8 @@ from dotenv import load_dotenv
 from typing import List, Optional
 import uvicorn
 from contextlib import asynccontextmanager
+import json
+import numpy as np
 
 from app.services.rag_service import RAGService
 from app.services.trade_agent_service import TradeAgentService
@@ -16,6 +18,8 @@ from app.utils.file_manager import FileManager
 
 # Load environment variables
 load_dotenv()
+
+
 
 # Initialize services
 rag_service = None
@@ -109,7 +113,19 @@ async def analyze_trade(
     """Get trade decision analysis for a company"""
     try:
         result = await trade_agent_service.analyze_trade_decision(company_symbol, analysis_type)
-        return result
+        # Handle NaN values in the result before returning
+        def clean_nan_values(obj):
+            if isinstance(obj, dict):
+                return {k: clean_nan_values(v) for k, v in obj.items()}
+            elif isinstance(obj, list):
+                return [clean_nan_values(item) for item in obj]
+            elif isinstance(obj, float) and (np.isnan(obj) or np.isinf(obj)):
+                return None
+            else:
+                return obj
+        
+        cleaned_result = clean_nan_values(result)
+        return cleaned_result
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -132,12 +148,17 @@ async def comprehensive_trade_analysis(
 ):
     """Get comprehensive trade analysis with position sizing"""
     try:
+        print(f"Starting comprehensive analysis with budget: {budget}, risk_level: {risk_level}, symbols: {symbols}")
+        
         # Import the UserProfile class locally to avoid issues
         from app.services.trade_agent_service import UserProfile
         
         # Parse inputs
         symbol_list = [s.strip().upper() for s in symbols.split(",") if s.strip()]
         preference_list = [s.strip() for s in sector_preferences.split(",") if s.strip()]
+        
+        print(f"Parsed symbols: {symbol_list}")
+        print(f"Parsed preferences: {preference_list}")
         
         # Create user profile
         user_profile = UserProfile(
@@ -147,11 +168,33 @@ async def comprehensive_trade_analysis(
             sector_preferences=preference_list
         )
         
+        print(f"Created user profile: {user_profile}")
+        
         # Run comprehensive analysis
+        print("Calling comprehensive_trade_analysis...")
         result = await trade_agent_service.comprehensive_trade_analysis(symbol_list, user_profile)
-        return result
+        
+        print(f"Analysis completed successfully. Result keys: {list(result.keys()) if isinstance(result, dict) else 'Not a dict'}")
+        
+        # Handle NaN values in the result before returning
+        def clean_nan_values(obj):
+            if isinstance(obj, dict):
+                return {k: clean_nan_values(v) for k, v in obj.items()}
+            elif isinstance(obj, list):
+                return [clean_nan_values(item) for item in obj]
+            elif isinstance(obj, float) and (np.isnan(obj) or np.isinf(obj)):
+                return None
+            else:
+                return obj
+        
+        cleaned_result = clean_nan_values(result)
+        return cleaned_result
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        import traceback
+        error_details = traceback.format_exc()
+        print(f"Error in comprehensive analysis: {str(e)}")
+        print(f"Full traceback: {error_details}")
+        raise HTTPException(status_code=500, detail=f"Analysis failed: {str(e)}")
 
 # Flowchart Generation Endpoints
 @app.post("/api/flowchart/generate")

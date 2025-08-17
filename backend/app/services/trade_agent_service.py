@@ -143,7 +143,13 @@ class TradeAgentService:
                 return 0.25  # Default volatility
             
             returns = hist['Close'].pct_change().dropna()
+            if len(returns) < 2:
+                return 0.25  # Not enough data
+            
             volatility = returns.std() * np.sqrt(252)  # Annualized
+            # Check for NaN or infinite values
+            if np.isnan(volatility) or np.isinf(volatility):
+                return 0.25
             return float(volatility)
         except Exception:
             return 0.25
@@ -155,24 +161,44 @@ class TradeAgentService:
             info = stock.info
             hist = stock.history(period="1y")
             
-            if hist.empty:
+            if hist.empty or len(hist) < 30:
                 return 0.5
             
             # Price momentum (recent performance)
-            recent_return = (hist['Close'].iloc[-1] - hist['Close'].iloc[-22]) / hist['Close'].iloc[-22]
-            momentum_score = min(max((recent_return + 0.1) / 0.3, 0), 1)  # Normalize to 0-1
+            if len(hist) >= 22:
+                recent_return = (hist['Close'].iloc[-1] - hist['Close'].iloc[-22]) / hist['Close'].iloc[-22]
+                if np.isnan(recent_return) or np.isinf(recent_return):
+                    recent_return = 0
+                momentum_score = min(max((recent_return + 0.1) / 0.3, 0), 1)  # Normalize to 0-1
+            else:
+                momentum_score = 0.5
             
             # Volume trend
-            recent_volume = hist['Volume'].iloc[-10:].mean()
-            older_volume = hist['Volume'].iloc[-30:-20].mean()
-            volume_score = min(max((recent_volume / older_volume - 0.8) / 0.4, 0), 1) if older_volume > 0 else 0.5
+            if len(hist) >= 30:
+                recent_volume = hist['Volume'].iloc[-10:].mean()
+                older_volume = hist['Volume'].iloc[-30:-20].mean()
+                if np.isnan(recent_volume) or np.isnan(older_volume) or older_volume <= 0:
+                    volume_score = 0.5
+                else:
+                    volume_ratio = recent_volume / older_volume
+                    if np.isnan(volume_ratio) or np.isinf(volume_ratio):
+                        volume_score = 0.5
+                    else:
+                        volume_score = min(max((volume_ratio - 0.8) / 0.4, 0), 1)
+            else:
+                volume_score = 0.5
             
             # Fundamental score
             pe_ratio = info.get('trailingPE', 20)
-            pe_score = min(max((25 - pe_ratio) / 20, 0), 1) if pe_ratio > 0 else 0.5
+            if pe_ratio is None or np.isnan(pe_ratio) or pe_ratio <= 0:
+                pe_score = 0.5
+            else:
+                pe_score = min(max((25 - pe_ratio) / 20, 0), 1)
             
             # Combined score
             growth_score = (momentum_score * 0.4 + volume_score * 0.3 + pe_score * 0.3)
+            if np.isnan(growth_score) or np.isinf(growth_score):
+                return 0.5
             return float(growth_score)
         except Exception:
             return 0.5
@@ -237,6 +263,12 @@ class TradeAgentService:
     def calculate_risk_score(self, symbol: str, volatility: float, beta: float) -> float:
         """Calculate risk score for a stock (0-1, higher = riskier)"""
         try:
+            # Validate inputs
+            if np.isnan(volatility) or np.isinf(volatility):
+                volatility = 0.25
+            if np.isnan(beta) or np.isinf(beta):
+                beta = 1.0
+            
             # Volatility component (0-1)
             vol_score = min(volatility / 0.5, 1)  # Normalize by 50% volatility
             
@@ -245,6 +277,10 @@ class TradeAgentService:
             
             # Combined risk score
             risk_score = (vol_score * 0.7 + beta_score * 0.3)
+            
+            # Final validation
+            if np.isnan(risk_score) or np.isinf(risk_score):
+                return 0.5
             return float(risk_score)
         except Exception:
             return 0.5
@@ -299,9 +335,13 @@ class TradeAgentService:
             sorted_stocks = sorted(stocks_analysis, key=lambda x: x.growth_potential_score, reverse=True)
             
             # Calculate base allocations
-            total_scores = sum(stock.growth_potential_score for stock in sorted_stocks)
+            total_scores = sum(stock.growth_potential_score for stock in sorted_stocks if not np.isnan(stock.growth_potential_score))
             
             for i, stock in enumerate(sorted_stocks):
+                # Validate growth potential score
+                if np.isnan(stock.growth_potential_score) or np.isinf(stock.growth_potential_score):
+                    stock.growth_potential_score = 0.5
+                
                 if total_scores > 0:
                     # Base allocation based on growth potential
                     base_allocation = stock.growth_potential_score / total_scores
@@ -317,11 +357,21 @@ class TradeAgentService:
                     stock.recommended_allocation = 0
             
             # Normalize allocations to sum to 1
-            total_allocation = sum(stock.recommended_allocation for stock in sorted_stocks)
+            total_allocation = sum(stock.recommended_allocation for stock in sorted_stocks if not np.isnan(stock.recommended_allocation))
             if total_allocation > 0:
                 for stock in sorted_stocks:
-                    stock.recommended_allocation /= total_allocation
-                    stock.allocation_amount = stock.recommended_allocation * total_budget
+                    if not np.isnan(stock.recommended_allocation):
+                        stock.recommended_allocation /= total_allocation
+                        stock.allocation_amount = stock.recommended_allocation * total_budget
+                    else:
+                        stock.recommended_allocation = 0
+                        stock.allocation_amount = 0
+            else:
+                # If no valid allocations, distribute equally
+                equal_allocation = 1.0 / len(sorted_stocks) if len(sorted_stocks) > 0 else 0
+                for stock in sorted_stocks:
+                    stock.recommended_allocation = equal_allocation
+                    stock.allocation_amount = equal_allocation * total_budget
             
             return sorted_stocks
             
@@ -428,10 +478,22 @@ class TradeAgentService:
             # Calculate position sizing
             optimized_stocks = self.calculate_position_sizing(user_profile, stock_analyses)
             
-            # Generate comprehensive summary
-            total_risk = np.mean([stock.risk_score for stock in optimized_stocks])
-            total_growth_potential = np.mean([stock.growth_potential_score for stock in optimized_stocks])
-            portfolio_sentiment = np.mean([stock.sentiment_score for stock in optimized_stocks])
+            # Generate comprehensive summary with safety checks
+            valid_risk_scores = [stock.risk_score for stock in optimized_stocks if not np.isnan(stock.risk_score)]
+            valid_growth_scores = [stock.growth_potential_score for stock in optimized_stocks if not np.isnan(stock.growth_potential_score)]
+            valid_sentiment_scores = [stock.sentiment_score for stock in optimized_stocks if not np.isnan(stock.sentiment_score)]
+            
+            total_risk = np.mean(valid_risk_scores) if valid_risk_scores else 0.5
+            total_growth_potential = np.mean(valid_growth_scores) if valid_growth_scores else 0.5
+            portfolio_sentiment = np.mean(valid_sentiment_scores) if valid_sentiment_scores else 0.5
+            
+            # Ensure values are finite
+            if np.isnan(total_risk) or np.isinf(total_risk):
+                total_risk = 0.5
+            if np.isnan(total_growth_potential) or np.isinf(total_growth_potential):
+                total_growth_potential = 0.5
+            if np.isnan(portfolio_sentiment) or np.isinf(portfolio_sentiment):
+                portfolio_sentiment = 0.5
             
             # Risk assessment
             risk_level = "High" if total_risk > 0.7 else "Medium" if total_risk > 0.4 else "Low"
@@ -439,15 +501,23 @@ class TradeAgentService:
             # Investment recommendations
             recommendations = []
             for stock in optimized_stocks[:5]:  # Top 5 recommendations
+                # Ensure all values are valid
+                current_price = stock.current_price if not np.isnan(stock.current_price) else 0
+                allocation_percentage = stock.recommended_allocation if not np.isnan(stock.recommended_allocation) else 0
+                investment_amount = stock.allocation_amount if not np.isnan(stock.allocation_amount) else 0
+                growth_score = stock.growth_potential_score if not np.isnan(stock.growth_potential_score) else 0.5
+                risk_score = stock.risk_score if not np.isnan(stock.risk_score) else 0.5
+                sentiment_score = stock.sentiment_score if not np.isnan(stock.sentiment_score) else 0.5
+                
                 recommendations.append({
                     'symbol': stock.symbol,
-                    'current_price': stock.current_price,
-                    'allocation_percentage': round(stock.recommended_allocation * 100, 2),
-                    'investment_amount': round(stock.allocation_amount, 2),
-                    'growth_score': round(stock.growth_potential_score, 3),
-                    'risk_score': round(stock.risk_score, 3),
-                    'sentiment_score': round(stock.sentiment_score, 3),
-                    'reasoning': f"Growth potential: {stock.growth_potential_score:.1%}, Risk: {risk_level}, Sentiment: {'Positive' if stock.sentiment_score > 0.6 else 'Neutral' if stock.sentiment_score > 0.4 else 'Negative'}"
+                    'current_price': current_price,
+                    'allocation_percentage': round(allocation_percentage * 100, 2),
+                    'investment_amount': round(investment_amount, 2),
+                    'growth_score': round(growth_score, 3),
+                    'risk_score': round(risk_score, 3),
+                    'sentiment_score': round(sentiment_score, 3),
+                    'reasoning': f"Growth potential: {growth_score:.1%}, Risk: {risk_level}, Sentiment: {'Positive' if sentiment_score > 0.6 else 'Neutral' if sentiment_score > 0.4 else 'Negative'}"
                 })
             
             return {
